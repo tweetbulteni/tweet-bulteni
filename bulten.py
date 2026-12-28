@@ -6,14 +6,12 @@ Komutlar (iş akışı bunları kendisi çalıştırır):
   python bulten.py hazirla   LINKLER değişkenindeki tweetlerin görsellerini üretir
   python bulten.py ozet      GitHub çalışma sayfasına önizleme yazar
   python bulten.py paylas    Hazırlanan görselleri Instagram'da yayınlar
-  python bulten.py yenile    Instagram anahtarının süresini uzatır
 """
 import base64
 import html
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from datetime import datetime
@@ -29,7 +27,7 @@ SAAT = ZoneInfo("Europe/Istanbul")
 AYLAR = ("Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos "
          "Eylül Ekim Kasım Aralık").split()
 GOMME = "https://platform.twitter.com/embed/Tweet.html"
-IG_API = "https://graph.instagram.com"
+IG_API = "https://graph.facebook.com"
 EN_FAZLA = 10  # Instagram API'sinin kaydırmalı gönderi sınırı
 
 
@@ -179,6 +177,8 @@ def ig(metot, yol, **veri):
             mesaj = r.json()["error"]["message"]
         except (ValueError, KeyError, TypeError):
             mesaj = "ayrıntı yok"
+        if r.status_code == 401 or "access token" in mesaj.lower():
+            mesaj += " | Anahtarın süresi dolmuş ya da anahtar hatalı olabilir: Meta'dan yeni anahtar alıp IG_TOKEN'ı güncelleyin."
         raise Hata(f"Instagram API hatası {r.status_code}: {mesaj}")
     return r.json()
 
@@ -194,11 +194,25 @@ def hazir_bekle(surum, kimlik):
     raise Hata("Instagram görseli zamanında işlemedi.")
 
 
+def hesabi_bul(surum):
+    """Anahtarın yetkili olduğu Instagram hesabını döndürür."""
+    hesaplar = ig("GET", f"/{surum}/me/assigned_instagram_accounts", fields="id,username").get("data", [])
+    istenen = AYAR.get("instagram_hesabi", "").lstrip("@").lower()
+    if istenen:
+        hesaplar = [h for h in hesaplar if h["username"].lower() == istenen]
+    if not hesaplar:
+        raise Hata("Anahtar bu Instagram hesabına bağlı değil. Meta'da doğru hesapla yeni anahtar oluşturun.")
+    if len(hesaplar) > 1:
+        adlar = ", ".join(h["username"] for h in hesaplar)
+        raise Hata(f"Anahtar birden fazla hesaba bağlı ({adlar}). ayarlar.json içine instagram_hesabi ekleyin.")
+    return hesaplar[0]
+
+
 def paylas():
     tweetler, adres = klasor_ve_adres()
     s = AYAR["instagram_api_surumu"]
-    ben = ig("GET", f"/{s}/me", fields="user_id,username")
-    kim, metin = ben["user_id"], aciklama_yaz(tweetler)
+    ben = hesabi_bul(s)
+    kim, metin = ben["id"], aciklama_yaz(tweetler)
     if len(tweetler) == 1:
         kap = ig("POST", f"/{s}/{kim}/media", image_url=f"{adres}/{tweetler[0]['dosya']}", caption=metin)["id"]
     else:
@@ -214,15 +228,7 @@ def paylas():
 
 
 def yenile():
-    """Instagram anahtarını 60 gün uzatır ve GitHub'daki gizli değeri günceller."""
-    if not os.environ.get("GH_TOKEN"):
-        uyar("ANAHTAR_YENILEME_PAT yok; Instagram anahtarını 60 gün dolmadan elle yenileyin.")
-        return
-    yeni = ig("GET", "/refresh_access_token", grant_type="ig_refresh_token")
-    print(f"::add-mask::{yeni['access_token']}")
-    subprocess.run(["gh", "secret", "set", "IG_TOKEN", "--repo", gizli("GITHUB_REPOSITORY")],
-                   input=yeni["access_token"], text=True, check=True)
-    print(f"Anahtar yenilendi, {yeni['expires_in'] // 86400} gün geçerli.")
+    """Eski iş akışı bozulmasın diye duruyor; bu anahtar türü buradan yenilenmez."""
 
 
 if __name__ == "__main__":
