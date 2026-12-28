@@ -3,9 +3,12 @@
 X API anahtarı ve ücreti gerekmez; görüntüler X'in resmi gömme sayfasından alınır.
 
 Komutlar (iş akışı bunları kendisi çalıştırır):
+  python bulten.py ekle      LINKLER değişkenindeki tweetleri paylaşım sırasına ekler
   python bulten.py hazirla   LINKLER değişkenindeki tweetlerin görsellerini üretir
+                             (SIRADAN=evet ise sıradaki tek tweeti alır)
   python bulten.py ozet      GitHub çalışma sayfasına önizleme yazar
   python bulten.py paylas    Hazırlanan görselleri Instagram'da yayınlar
+  python bulten.py tamamla   Paylaşılanları sıradan çıkarıp geçmişe yazar
 """
 import base64
 import hashlib
@@ -32,6 +35,7 @@ EN_FAZLA = 10  # Instagram API'sinin kaydırmalı gönderi sınırı
 
 class Hata(Exception):
     """Kullanıcıya gösterilecek, anlaşılır hata."""
+    kod = 0
 
 
 def gizli(ad):
@@ -45,15 +49,95 @@ def uyar(mesaj):
     print(f"::warning::{mesaj}" if os.environ.get("GITHUB_ACTIONS") else f"UYARI: {mesaj}")
 
 
-def linkleri_ayikla(yazi):
+def cikti_ver(ad, deger):
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"{ad}={deger}\n")
+
+
+def ozete_yaz(yazi):
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(yazi + "\n")
+
+
+def linkleri_ayikla(yazi, en_fazla=EN_FAZLA):
     """Bağlantılar boşluklu, alt alta ya da bitişik yapışmış olabilir; hepsini bulur."""
     idler = re.findall(r"(?:x|twitter)\.com/\w+(?:/web)?/status(?:es)?/(\d+)", yazi, re.I)
     idler = list(dict.fromkeys(idler))
     if not idler:
         raise Hata("Tweet bağlantısı bulunamadı. Örnek: https://x.com/hesap/status/123456789")
-    if len(idler) > EN_FAZLA:
-        raise Hata(f"{len(idler)} tweet verdiniz, bir gönderiye en fazla {EN_FAZLA} tweet sığar.")
+    if en_fazla and len(idler) > en_fazla:
+        raise Hata(f"{len(idler)} tweet verdiniz, bir gönderiye en fazla {en_fazla} tweet sığar.")
     return idler
+
+
+# ---------------------------------------------------------------- Sıra (depodaki sira.json)
+
+def sira_istek(metot, **k):
+    return requests.request(metot, f"https://api.github.com/repos/{gizli('GITHUB_REPOSITORY')}/contents/sira.json",
+                            timeout=30, headers={"Authorization": f"Bearer {gizli('GITHUB_TOKEN')}",
+                                                 "Accept": "application/vnd.github+json"}, **k)
+
+
+def sira_oku():
+    r = sira_istek("GET", params={"ref": "main"})
+    if r.status_code == 404:
+        return {"sira": [], "paylasilan": [], "deneme": {}}, None
+    if r.status_code != 200:
+        raise Hata(f"Sıra okunamadı (GitHub {r.status_code}).")
+    return json.loads(base64.b64decode(r.json()["content"])), r.json()["sha"]
+
+
+def sira_degistir(islem, mesaj):
+    """Sırayı günceller; aynı anda başka bir iş yazdıysa en son hali okuyup yeniden dener."""
+    for deneme_no in range(8):
+        veri, sha = sira_oku()
+        islem(veri)
+        veri["paylasilan"] = veri["paylasilan"][-3000:]
+        govde = {"message": mesaj, "branch": "main",
+                 "content": base64.b64encode(json.dumps(veri, indent=1).encode()).decode()}
+        if sha:
+            govde["sha"] = sha
+        r = sira_istek("PUT", json=govde)
+        if r.status_code in (200, 201):
+            return veri
+        if r.status_code not in (409, 422):
+            break
+        time.sleep(1 + deneme_no)
+    raise Hata(f"Sıra kaydedilemedi (GitHub {r.status_code}).")
+
+
+def ekle():
+    idler = linkleri_ayikla(gizli("LINKLER"), en_fazla=None)
+    sonuc = {}
+
+    def islem(veri):
+        eski = set(veri["sira"]) | set(veri["paylasilan"])
+        sonuc["yeni"] = [i for i in idler if i not in eski]
+        veri["sira"] += sonuc["yeni"]
+
+    veri = sira_degistir(islem, "Sıraya tweet eklendi")
+    atlanan = len(idler) - len(sonuc["yeni"])
+    mesaj = f"{len(sonuc['yeni'])} tweet eklendi. Sırada {len(veri['sira'])} tweet var."
+    if atlanan:
+        mesaj += f" {atlanan} tweet zaten sırada ya da daha önce paylaşılmış, atlandı."
+    print(mesaj)
+    ozete_yaz(f"## {mesaj}\n")
+
+
+def tamamla():
+    tweetler = json.loads((CIKTI / gizli("KLASOR") / "tweetler.json").read_text(encoding="utf-8"))
+    biten = [t["id"] for t in tweetler]
+
+    def islem(veri):
+        veri["sira"] = [i for i in veri["sira"] if i not in biten]
+        veri["paylasilan"] += [i for i in biten if i not in veri["paylasilan"]]
+
+    veri = sira_degistir(islem, "Paylaşılan tweet sıradan çıkarıldı")
+    mesaj = f"Sırada {len(veri['sira'])} tweet kaldı."
+    print(mesaj)
+    ozete_yaz(f"\n**{mesaj}**\n")
 
 
 # ---------------------------------------------------------------- Görsel
@@ -157,7 +241,16 @@ def tweet_goruntusu(sayfa, kimlik):
 
 def hazirla():
     from playwright.sync_api import sync_playwright
-    idler = linkleri_ayikla(gizli("LINKLER"))
+    siradan = os.environ.get("SIRADAN") == "evet"
+    if siradan:
+        idler = sira_oku()[0]["sira"][:4]
+        if not idler:
+            print("Sıra boş, paylaşılacak tweet yok.")
+            ozete_yaz("## Sıra boş, paylaşılacak tweet yok.")
+            return
+    else:
+        idler = linkleri_ayikla(gizli("LINKLER"))
+    acilmayan = []
     klasor = CIKTI / f"{datetime.now(SAAT):%Y-%m-%d-%H%M%S}"
     klasor.mkdir(parents=True)
     zemin, soluk = ZEMIN[AYAR["tema"]]
@@ -172,19 +265,28 @@ def hazirla():
             t = tweet_goruntusu(x, kimlik)
             if not t:
                 uyar(f"{kimlik} numaralı tweet açılamadı (silinmiş, gizli ya da yaş sınırlı olabilir), atlandı.")
+                acilmayan.append(kimlik)
                 continue
             t["dosya"] = f"{len(tamam) + 1:02d}.jpg"
             cerceve.set_content(CERCEVE % (zemin, soluk, base64.b64encode(t.pop("png")).decode(),
                                            t.pop("oran"), imza), wait_until="load")
             cerceve.screenshot(path=str(klasor / t["dosya"]), type="jpeg", quality=93)
             tamam.append(t)
+            if siradan:
+                break  # Her çalışmada sıradan tek tweet paylaşılır.
         tarayici.close()
+    if siradan and acilmayan:
+        def islem(veri):
+            for i in acilmayan:
+                veri["deneme"][i] = veri["deneme"].get(i, 0) + 1
+                if veri["deneme"][i] >= 3:  # Üç kez açılmayan tweet silinmiş sayılır.
+                    veri["sira"] = [x for x in veri["sira"] if x != i]
+                    del veri["deneme"][i]
+        sira_degistir(islem, "Açılmayan tweet işaretlendi")
     if not tamam:
         raise Hata("Hiçbir tweet açılamadı. Bağlantıları kontrol edin.")
     (klasor / "tweetler.json").write_text(json.dumps(tamam, ensure_ascii=False, indent=1), encoding="utf-8")
-    if os.environ.get("GITHUB_OUTPUT"):
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write(f"klasor={klasor.name}\n")
+    cikti_ver("klasor", klasor.name)
     print(f"{len(tamam)} görsel hazır: {klasor}")
 
 
@@ -218,8 +320,7 @@ def ozet():
     satir = ["## Önizleme", ""]
     satir += [f'<img src="{adres}/{t["dosya"]}" width="320">' for t in tweetler]
     satir += ["", "### Açıklama", "```", aciklama_yaz(tweetler), "```", ""]
-    with open(gizli("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8") as f:
-        f.write("\n".join(satir))
+    ozete_yaz("\n".join(satir))
 
 
 def ig(metot, yol, **veri):
@@ -233,7 +334,9 @@ def ig(metot, yol, **veri):
             mesaj = "ayrıntı yok"
         if r.status_code == 401 or "access token" in mesaj.lower():
             mesaj += " | Anahtarın süresi dolmuş ya da anahtar hatalı olabilir: Meta'dan yeni anahtar alıp IG_TOKEN'ı güncelleyin."
-        raise Hata(f"Instagram API hatası {r.status_code}: {mesaj}")
+        hata = Hata(f"Instagram API hatası {r.status_code}: {mesaj}")
+        hata.kod = r.status_code
+        raise hata
     return r.json()
 
 
@@ -277,16 +380,20 @@ def paylas():
             parcalar.append(k)
         kap = ig("POST", f"/{s}/{kim}/media", media_type="CAROUSEL", children=",".join(parcalar), caption=metin)["id"]
     hazir_bekle(s, kap)
-    ig("POST", f"/{s}/{kim}/media_publish", creation_id=kap)
+    try:
+        ig("POST", f"/{s}/{kim}/media_publish", creation_id=kap)
+    except (Hata, requests.RequestException) as h:
+        # Cevap belirsizse gönderi çıkmış olabilir; iki kez paylaşmamak için paylaşılmış sayılır.
+        if getattr(h, "kod", 500) >= 500:
+            cikti_ver("yayin", "belirsiz")
+            uyar("Instagram net cevap vermedi. Gönderinin çıkıp çıkmadığına profilden bakın.")
+        raise
+    cikti_ver("yayin", "tamam")
     print(f"Paylaşıldı: {len(tweetler)} tweet, hesap {ben['username']}")
 
 
-def yenile():
-    """Eski iş akışı bozulmasın diye duruyor; bu anahtar türü buradan yenilenmez."""
-
-
 if __name__ == "__main__":
-    komutlar = {f.__name__: f for f in (hazirla, ozet, paylas, yenile)}
+    komutlar = {f.__name__: f for f in (ekle, hazirla, ozet, paylas, tamamla)}
     if len(sys.argv) != 2 or sys.argv[1] not in komutlar:
         sys.exit(__doc__)
     try:
