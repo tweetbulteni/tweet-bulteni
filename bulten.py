@@ -8,6 +8,7 @@ Komutlar (iş akışı bunları kendisi çalıştırır):
   python bulten.py paylas    Hazırlanan görselleri Instagram'da yayınlar
 """
 import base64
+import hashlib
 import html
 import json
 import os
@@ -24,8 +25,6 @@ KOK = Path(__file__).resolve().parent
 CIKTI = KOK / "cikti"
 AYAR = json.loads((KOK / "ayarlar.json").read_text(encoding="utf-8"))
 SAAT = ZoneInfo("Europe/Istanbul")
-AYLAR = ("Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos "
-         "Eylül Ekim Kasım Aralık").split()
 GOMME = "https://platform.twitter.com/embed/Tweet.html"
 IG_API = "https://graph.facebook.com"
 EN_FAZLA = 10  # Instagram API'sinin kaydırmalı gönderi sınırı
@@ -65,8 +64,39 @@ CERCEVE = """<!doctype html><meta charset="utf-8"><style>*{margin:0;box-sizing:b
 body{width:1080px;height:1350px;background:%s;display:grid;place-items:center;padding:48px 48px 104px;
 font-family:Inter,Arial,sans-serif}
 img{display:block;max-width:984px;max-height:1198px}
-p{position:absolute;left:0;right:0;bottom:36px;text-align:center;font-size:30px;font-weight:600;color:%s}
+p{position:absolute;left:0;right:0;bottom:18px;height:72px;line-height:72px;text-align:center;
+font-size:30px;font-weight:600;color:%s}
+p img{height:72px;max-width:420px;margin:0 auto;object-fit:contain}
 </style><img src="data:image/png;base64,%s" style="width:min(984px,calc(1198px*%.5f))"><p>%s</p>"""
+
+# Logonun beyaz zeminini saydamlaştırır ve kenar boşluklarını kırpar.
+LOGO_HAZIRLA = """async src => { const i=new Image(); i.src=src; await i.decode();
+ const o=Math.min(1,1200/Math.max(i.width,i.height)), w=Math.round(i.width*o), h=Math.round(i.height*o);
+ const c=document.createElement('canvas'); c.width=w; c.height=h;
+ const x=c.getContext('2d'); x.drawImage(i,0,0,w,h);
+ const d=x.getImageData(0,0,w,h), p=d.data; let l=w,t=h,r=-1,b=-1;
+ for(let k=0;k<p.length;k+=4){
+  const a=Math.min(1,(255-Math.min(p[k],p[k+1],p[k+2]))/100);
+  if(a<.12) p[k+3]=0; else { for(let q=0;q<3;q++) p[k+q]=Math.max(0,(p[k+q]-255*(1-a))/a); p[k+3]*=a; }
+  if(p[k+3]>40){ const X=k/4%w, Y=Math.floor(k/4/w); l=Math.min(l,X);r=Math.max(r,X);t=Math.min(t,Y);b=Math.max(b,Y); }
+ }
+ if(r<l) return src;
+ x.putImageData(d,0,0);
+ const n=document.createElement('canvas'); n.width=r-l+1; n.height=b-t+1;
+ n.getContext('2d').drawImage(c,-l,-t); return n.toDataURL('image/png'); }"""
+
+
+def imza_html(sayfa):
+    """Depoda logo.png ya da logo.jpg varsa logoyu, yoksa ayarlardaki yazıyı döndürür."""
+    for dosya in sorted(KOK.iterdir()):
+        if dosya.name.lower() in ("logo.png", "logo.jpg", "logo.jpeg"):
+            tur = "png" if dosya.suffix.lower() == ".png" else "jpeg"
+            veri = f"data:image/{tur};base64," + base64.b64encode(dosya.read_bytes()).decode()
+            try:
+                return f'<img src="{sayfa.evaluate(LOGO_HAZIRLA, veri)}">'
+            except Exception:  # Bozuk logo paylaşımı durdurmasın.
+                uyar(f"{dosya.name} açılamadı, yerine yazı kullanılıyor.")
+    return html.escape(AYAR["imza"])
 
 BILGI = """a => { const l=[...a.querySelectorAll('a')].find(e=>/^@\\w+$/.test(e.innerText.trim()));
  if(!l) return null; const hesap=l.innerText.trim().slice(1);
@@ -75,11 +105,17 @@ BILGI = """a => { const l=[...a.querySelectorAll('a')].find(e=>/^@\\w+$/.test(e.
  return {hesap, ad:(ad||hesap).split('\\n')[0]}; }"""
 
 
-# Beğeni/yanıtla/kopyala satırını ve altındaki "yanıtları oku" düğmesini gizler.
-ALT_KISMI_GIZLE = """a => { const l=a.querySelector('a[href*="intent/like"]'); if(!l) return false;
+# Yalnızca kalbi ve beğeni sayısını bırakır; düğmeleri, "Takip et" yazısını ve bilgi simgesini gizler.
+SADELESTIR = """a => { const gizle=e=>e && e.style.setProperty('display','none','important');
+ const l=a.querySelector('a[href*="intent/like"]'); if(!l) return false;
  let r=l; while(r!==a && !r.querySelector('a[href*="intent/tweet"]')) r=r.parentElement;
  if(r===a) return false;
- for(let n=r; n; n=n.nextElementSibling) n.style.setProperty('display','none','important');
+ for(const e of r.children) if(!e.contains(l)) gizle(e);
+ for(let n=r.nextElementSibling; n; n=n.nextElementSibling) gizle(n);
+ r.style.paddingBottom='6px';
+ const t=a.querySelector('a[href*="intent/follow"]');
+ if(t) gizle(/^·?\\s*\\S+(\\s\\S+)?$/.test(t.parentElement.innerText.trim()) ? t.parentElement : t);
+ gizle(a.querySelector('a[href*="ads-info"]'));
  return true; }"""
 
 
@@ -111,8 +147,8 @@ def tweet_goruntusu(sayfa, kimlik):
     bilgi = kart.evaluate(BILGI)
     if not bilgi:
         return None
-    if not AYAR.get("alt_kismi_goster", False) and not kart.evaluate(ALT_KISMI_GIZLE):
-        uyar(f"{kimlik} numaralı tweetin alt kısmı gizlenemedi; X sayfa düzenini değiştirmiş olabilir.")
+    if AYAR.get("sade_gorunum", True) and not kart.evaluate(SADELESTIR):
+        uyar(f"{kimlik} numaralı tweetin düğmeleri gizlenemedi; X sayfa düzenini değiştirmiş olabilir.")
     kutu = kart.bounding_box()
     # Köşeler yuvarlak olduğundan zemin saydam alınır.
     png = kart.screenshot(omit_background=True, animations="disabled")
@@ -131,6 +167,7 @@ def hazirla():
         x = tarayici.new_page(viewport={"width": 550, "height": 1000}, device_scale_factor=2,
                               locale="tr-TR", timezone_id="Europe/Istanbul")
         cerceve = tarayici.new_page(viewport={"width": 1080, "height": 1350})
+        imza = imza_html(cerceve)
         for kimlik in idler:
             t = tweet_goruntusu(x, kimlik)
             if not t:
@@ -138,7 +175,7 @@ def hazirla():
                 continue
             t["dosya"] = f"{len(tamam) + 1:02d}.jpg"
             cerceve.set_content(CERCEVE % (zemin, soluk, base64.b64encode(t.pop("png")).decode(),
-                                           t.pop("oran"), html.escape(AYAR["imza"])), wait_until="load")
+                                           t.pop("oran"), imza), wait_until="load")
             cerceve.screenshot(path=str(klasor / t["dosya"]), type="jpeg", quality=93)
             tamam.append(t)
         tarayici.close()
@@ -151,13 +188,20 @@ def hazirla():
     print(f"{len(tamam)} görsel hazır: {klasor}")
 
 
+TEK = ("Buna katılan kaç kişiyiz? 👇", "Bunu kime gönderirdin? Etiketle 👇", "Bir cümleyle yorumun ne olurdu? 👇",
+       "Kaydet, lazım olur. 🔖", "Günün dozu geldi. ☕", "Bunu okuyunca aklına ilk kim geldi? 👇")
+COK = ("Senin favorin kaçıncı? Yoruma yaz 👇", "Kaydır, sonuncuya kadar gel. 👉", "Günün dozu geldi, kaydır. ☕👉",
+       "Hangisini kime gönderirdin? Etiketle 👇", "Birini seç: kaç numara? 👇", "Kaydet, sonra yine bakarsın. 🔖")
+
+
 def aciklama_yaz(tweetler):
-    t = datetime.now(SAAT)
-    # Instagram'da @isim yazmak ilgisiz bir Instagram hesabını etiketleyebilir; bu yüzden x.com/isim.
-    satir = [f"{AYAR['aciklama_basligi']} · {t.day} {AYLAR[t.month - 1]} {t.year}", ""]
-    satir += [f"{i}. {t['ad']} (x.com/{t['hesap']})" for i, t in enumerate(tweetler, 1)]
-    satir += ["", " ".join(AYAR["etiketler"])]
-    return "\n".join(satir).strip()[:2200]
+    """Kısa bir cümle ve etiketler. Aynı tweetler hep aynı cümleyi alır; önizleme yayınla aynı çıkar."""
+    if not AYAR.get("aciklama_yaz", True):
+        return ""
+    secenek = TEK if len(tweetler) == 1 else COK
+    # X numaralarının son basamakları düzenli dağılmayabildiği için özet alınır.
+    ozet_no = int(hashlib.sha256("".join(t["id"] for t in tweetler).encode()).hexdigest(), 16)
+    return (secenek[ozet_no % len(secenek)] + "\n\n" + " ".join(AYAR["etiketler"])).strip()
 
 
 # ---------------------------------------------------------------- Önizleme ve paylaşım
