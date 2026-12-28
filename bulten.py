@@ -75,6 +75,14 @@ BILGI = """a => { const l=[...a.querySelectorAll('a')].find(e=>/^@\\w+$/.test(e.
  return {hesap, ad:(ad||hesap).split('\\n')[0]}; }"""
 
 
+# Beğeni/yanıtla/kopyala satırını ve altındaki "yanıtları oku" düğmesini gizler.
+ALT_KISMI_GIZLE = """a => { const l=a.querySelector('a[href*="intent/like"]'); if(!l) return false;
+ let r=l; while(r!==a && !r.querySelector('a[href*="intent/tweet"]')) r=r.parentElement;
+ if(r===a) return false;
+ for(let n=r; n; n=n.nextElementSibling) n.style.setProperty('display','none','important');
+ return true; }"""
+
+
 def tweet_goruntusu(sayfa, kimlik):
     """Tweetin PNG görüntüsünü ve sahibini döndürür; tweet yoksa None."""
     from playwright.sync_api import TimeoutError as ZamanAsimi
@@ -103,6 +111,8 @@ def tweet_goruntusu(sayfa, kimlik):
     bilgi = kart.evaluate(BILGI)
     if not bilgi:
         return None
+    if not AYAR.get("alt_kismi_goster", False) and not kart.evaluate(ALT_KISMI_GIZLE):
+        uyar(f"{kimlik} numaralı tweetin alt kısmı gizlenemedi; X sayfa düzenini değiştirmiş olabilir.")
     kutu = kart.bounding_box()
     # Köşeler yuvarlak olduğundan zemin saydam alınır.
     png = kart.screenshot(omit_background=True, animations="disabled")
