@@ -142,15 +142,16 @@ def tamamla():
 
 # ---------------------------------------------------------------- Görsel
 
-ZEMIN = {"light": ("#E9EDF0", "#5B6870"), "dark": ("#0B0F12", "#93A1AA")}
+ZEMIN = {"light": ("#E9EDF0", "#33424C"), "dark": ("#0B0F12", "#D5DDE2")}
 
 CERCEVE = """<!doctype html><meta charset="utf-8"><style>*{margin:0;box-sizing:border-box}
 body{width:1080px;height:1350px;background:%s;display:grid;place-items:center;padding:48px 48px 104px;
 font-family:Inter,Arial,sans-serif}
 img{display:block;max-width:984px;max-height:1198px}
-p{position:absolute;left:0;right:0;bottom:18px;height:72px;line-height:72px;text-align:center;
-font-size:30px;font-weight:600;color:%s}
-p img{height:72px;max-width:420px;margin:0 auto;object-fit:contain}
+p{position:absolute;left:0;right:0;bottom:18px;height:72px;display:flex;align-items:center;justify-content:center;
+gap:22px;font-size:34px;font-weight:700;color:%s}
+p i{font-style:normal;font-size:50px;line-height:1;font-family:"Noto Color Emoji",sans-serif}
+p img{height:72px;max-width:420px;object-fit:contain}
 </style><img src="data:image/png;base64,%s" style="width:min(984px,calc(1198px*%.5f))"><p>%s</p>"""
 
 # Logonun beyaz zeminini saydamlaştırır ve kenar boşluklarını kırpar.
@@ -170,6 +171,13 @@ LOGO_HAZIRLA = """async src => { const i=new Image(); i.src=src; await i.decode(
  n.getContext('2d').drawImage(c,-l,-t); return n.toDataURL('image/png'); }"""
 
 
+def alt_serit(sayfa):
+    """Takip çağrısı, logoyu gösteren el ve logo."""
+    cagri = AYAR.get("takip_cagrisi", "Devamı için Takip Et")
+    sol = f"<span>{html.escape(cagri)}</span><i>👉</i>" if cagri else ""
+    return sol + imza_html(sayfa)
+
+
 def imza_html(sayfa):
     """Depoda logo.png ya da logo.jpg varsa logoyu, yoksa ayarlardaki yazıyı döndürür."""
     for dosya in sorted(KOK.iterdir()):
@@ -180,7 +188,7 @@ def imza_html(sayfa):
                 return f'<img src="{sayfa.evaluate(LOGO_HAZIRLA, veri)}">'
             except Exception:  # Bozuk logo paylaşımı durdurmasın.
                 uyar(f"{dosya.name} açılamadı, yerine yazı kullanılıyor.")
-    return html.escape(AYAR["imza"])
+    return f"<span>{html.escape(AYAR['imza'])}</span>"
 
 BILGI = """a => { const l=[...a.querySelectorAll('a')].find(e=>/^@\\w+$/.test(e.innerText.trim()));
  if(!l) return null; const hesap=l.innerText.trim().slice(1);
@@ -260,7 +268,7 @@ def hazirla():
         x = tarayici.new_page(viewport={"width": 550, "height": 1000}, device_scale_factor=2,
                               locale="tr-TR", timezone_id="Europe/Istanbul")
         cerceve = tarayici.new_page(viewport={"width": 1080, "height": 1350})
-        imza = imza_html(cerceve)
+        imza = alt_serit(cerceve)
         for kimlik in idler:
             t = tweet_goruntusu(x, kimlik)
             if not t:
