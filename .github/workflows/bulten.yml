@@ -1,0 +1,70 @@
+name: Bülten hazırla
+
+on:
+  workflow_dispatch:
+    inputs:
+      linkler:
+        description: "Tweet bağlantıları (en fazla 10, hepsini yan yana yapıştırın)"
+        required: true
+        type: string
+      paylas:
+        description: "Instagram'da paylaş (işaretlemezseniz yalnızca önizleme)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bulten
+
+jobs:
+  bulten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Gerekli programları kur
+        run: |
+          pip install -r requirements.txt
+          playwright install --with-deps chromium
+          sudo apt-get install -y fonts-inter fonts-noto-color-emoji
+      - name: Görselleri üret
+        id: uret
+        env:
+          LINKLER: ${{ inputs.linkler }}
+        run: python bulten.py hazirla
+      - name: Görselleri kaydet
+        id: kaydet
+        # Görseller ayrı dalda durur ve her seferinde üzerine yazılır.
+        run: |
+          git config user.name "tweet-bulteni"
+          git config user.email "tweet-bulteni@users.noreply.github.com"
+          git checkout --orphan gorseller
+          git rm -r -q --cached .
+          git add -f cikti
+          git commit -q -m "Son bülten görselleri"
+          git push -f origin gorseller
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Önizlemeyi göster
+        env:
+          KLASOR: ${{ steps.uret.outputs.klasor }}
+          GORSEL_SHA: ${{ steps.kaydet.outputs.sha }}
+        run: python bulten.py ozet
+      - name: Instagram'da paylaş
+        if: inputs.paylas
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          KLASOR: ${{ steps.uret.outputs.klasor }}
+          GORSEL_SHA: ${{ steps.kaydet.outputs.sha }}
+        run: python bulten.py paylas
+      - name: Instagram anahtarının süresini uzat
+        if: inputs.paylas
+        continue-on-error: true # 24 saatten yeni anahtar uzatılamaz; sorun değildir
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          GH_TOKEN: ${{ secrets.ANAHTAR_YENILEME_PAT }}
+        run: python bulten.py yenile
