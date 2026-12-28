@@ -142,53 +142,26 @@ def tamamla():
 
 # ---------------------------------------------------------------- Görsel
 
-ZEMIN = {"light": ("#E9EDF0", "#33424C"), "dark": ("#0B0F12", "#D5DDE2")}
+# "tb" simgesi (harfler yol olarak çizilir; yazı tipinin yüklü olması gerekmez)
+SIMGE = ('<svg viewBox="-356 -1233 1750 1750"><path fill="#1D8FE6" d="M398 -516H292V-656H97V-516H10V-367H97V-154C97 -47 156 0 291 0H398V-148H337C301 -148 292 -158 292 -188V-367H398ZM804 12C940 12 1027 -95 1027 -259C1027 -417 936 -527 806 -527C739 -527 695 -502 662 -448H662V-728H466V0H660V-80H660C684 -20 736 12 804 12ZM746 -142C693 -142 655 -188 655 -259C655 -330 693 -375 746 -375C799 -375 830 -330 830 -259C830 -188 799 -142 746 -142Z"/></svg>')
 
-CERCEVE = """<!doctype html><meta charset="utf-8"><style>*{margin:0;box-sizing:border-box}
-body{width:1080px;height:1350px;background:%s;display:grid;place-items:center;padding:48px 48px 104px;
-font-family:Inter,Arial,sans-serif}
-img{display:block;max-width:984px;max-height:1198px}
-p{position:absolute;left:0;right:0;bottom:18px;height:72px;display:flex;align-items:center;justify-content:center;
-gap:22px;font-size:34px;font-weight:700;color:%s}
-p i{font-style:normal;font-size:50px;line-height:1;font-family:"Noto Color Emoji",sans-serif}
-p img{height:72px;max-width:420px;object-fit:contain}
-</style><img src="data:image/png;base64,%s" style="width:min(984px,calc(1198px*%.5f))"><p>%s</p>"""
+CERCEVE = """<!doctype html><html lang="tr"><meta charset="utf-8"><style>*{margin:0;box-sizing:border-box}
+body{width:1080px;height:1350px;padding:52px 52px 50px;overflow:hidden;display:flex;flex-direction:column;color:#fff;
+font-family:Inter,Arial,sans-serif;background:linear-gradient(168deg,#2B9DF2 0%%,#1D8FE6 42%%,#0F6CBC 100%%)}
+.orta{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding-bottom:44px}
+.kart{display:block;filter:drop-shadow(0 26px 38px #06305A59) drop-shadow(0 3px 6px #06305A33)}
+.alt{height:104px;flex:none;display:flex;align-items:center;gap:24px}
+.alt svg{width:104px;height:104px;border-radius:50%%;background:#fff;flex:none}
+.ad{flex:1;line-height:1.25}.ad b{display:block;font-size:37px;font-weight:700;letter-spacing:-.015em}
+.ad span{font-size:29px;font-weight:500;color:#E3F1FD}
+.takip{background:#fff;color:#0E5FA8;border-radius:99px;height:84px;padding:0 40px;display:flex;align-items:center;
+font-size:32px;font-weight:700;letter-spacing:-.01em}
+</style><body><div class="orta"><img class="kart" src="data:image/png;base64,%(png)s"></div>
+<div class="alt">%(simge)s<div class="ad"><b>%(ad)s</b><span>@%(hesap)s</span></div>%(takip)s</div></body></html>"""
 
-# Logonun beyaz zeminini saydamlaştırır ve kenar boşluklarını kırpar.
-LOGO_HAZIRLA = """async src => { const i=new Image(); i.src=src; await i.decode();
- const o=Math.min(1,1200/Math.max(i.width,i.height)), w=Math.round(i.width*o), h=Math.round(i.height*o);
- const c=document.createElement('canvas'); c.width=w; c.height=h;
- const x=c.getContext('2d'); x.drawImage(i,0,0,w,h);
- const d=x.getImageData(0,0,w,h), p=d.data; let l=w,t=h,r=-1,b=-1;
- for(let k=0;k<p.length;k+=4){
-  const a=Math.min(1,(255-Math.min(p[k],p[k+1],p[k+2]))/100);
-  if(a<.12) p[k+3]=0; else { for(let q=0;q<3;q++) p[k+q]=Math.max(0,(p[k+q]-255*(1-a))/a); p[k+3]*=a; }
-  if(p[k+3]>40){ const X=k/4%w, Y=Math.floor(k/4/w); l=Math.min(l,X);r=Math.max(r,X);t=Math.min(t,Y);b=Math.max(b,Y); }
- }
- if(r<l) return src;
- x.putImageData(d,0,0);
- const n=document.createElement('canvas'); n.width=r-l+1; n.height=b-t+1;
- n.getContext('2d').drawImage(c,-l,-t); return n.toDataURL('image/png'); }"""
-
-
-def alt_serit(sayfa):
-    """Takip çağrısı, logoyu gösteren el ve logo."""
-    cagri = AYAR.get("takip_cagrisi", "Devamı için Takip Et")
-    sol = f"<span>{html.escape(cagri)}</span><i>👉</i>" if cagri else ""
-    return sol + imza_html(sayfa)
-
-
-def imza_html(sayfa):
-    """Depoda logo.png ya da logo.jpg varsa logoyu, yoksa ayarlardaki yazıyı döndürür."""
-    for dosya in sorted(KOK.iterdir()):
-        if dosya.name.lower() in ("logo.png", "logo.jpg", "logo.jpeg"):
-            tur = "png" if dosya.suffix.lower() == ".png" else "jpeg"
-            veri = f"data:image/{tur};base64," + base64.b64encode(dosya.read_bytes()).decode()
-            try:
-                return f'<img src="{sayfa.evaluate(LOGO_HAZIRLA, veri)}">'
-            except Exception:  # Bozuk logo paylaşımı durdurmasın.
-                uyar(f"{dosya.name} açılamadı, yerine yazı kullanılıyor.")
-    return f"<span>{html.escape(AYAR['imza'])}</span>"
+YERLESTIR = """async oran => { await document.fonts.ready;
+ const o=document.querySelector('.orta');
+ document.querySelector('.kart').style.width=Math.min(976,(o.clientHeight-44)*oran)+'px'; }"""
 
 BILGI = """a => { const l=[...a.querySelectorAll('a')].find(e=>/^@\\w+$/.test(e.innerText.trim()));
  if(!l) return null; const hesap=l.innerText.trim().slice(1);
@@ -261,14 +234,15 @@ def hazirla():
     acilmayan = []
     klasor = CIKTI / f"{datetime.now(SAAT):%Y-%m-%d-%H%M%S}"
     klasor.mkdir(parents=True)
-    zemin, soluk = ZEMIN[AYAR["tema"]]
+    cagri = AYAR.get("takip_cagrisi", "Devamı için takip et")
+    alt = {"simge": SIMGE, "ad": html.escape(AYAR["imza"]), "hesap": html.escape(AYAR.get("hesap", "tweetbulteni")),
+           "takip": f'<div class="takip">{html.escape(cagri)}</div>' if cagri else ""}
     tamam = []
     with sync_playwright() as p:
         tarayici = p.chromium.launch()
         x = tarayici.new_page(viewport={"width": 550, "height": 1000}, device_scale_factor=2,
                               locale="tr-TR", timezone_id="Europe/Istanbul")
         cerceve = tarayici.new_page(viewport={"width": 1080, "height": 1350})
-        imza = alt_serit(cerceve)
         for kimlik in idler:
             t = tweet_goruntusu(x, kimlik)
             if not t:
@@ -276,8 +250,9 @@ def hazirla():
                 acilmayan.append(kimlik)
                 continue
             t["dosya"] = f"{len(tamam) + 1:02d}.jpg"
-            cerceve.set_content(CERCEVE % (zemin, soluk, base64.b64encode(t.pop("png")).decode(),
-                                           t.pop("oran"), imza), wait_until="load")
+            oran = t.pop("oran")
+            cerceve.set_content(CERCEVE % {**alt, "png": base64.b64encode(t.pop("png")).decode()}, wait_until="load")
+            cerceve.evaluate(YERLESTIR, oran)
             cerceve.screenshot(path=str(klasor / t["dosya"]), type="jpeg", quality=93)
             tamam.append(t)
             if siradan:
