@@ -1,27 +1,54 @@
 name: Bülten hazırla
 
 on:
+  schedule:
+    # Türkiye saatiyle 10:07, 12:07, 14:07, 16:07, 18:07, 20:07 ve 22:07 (burada UTC yazılır)
+    - cron: "7 7-19/2 * * *"
   workflow_dispatch:
     inputs:
       linkler:
-        description: "Tweet bağlantıları (en fazla 10, hepsini yan yana yapıştırın)"
-        required: true
+        description: "Tweet bağlantıları (hepsini yan yana yapıştırın)"
         type: string
-      paylas:
-        description: "Instagram'da paylaş (işaretlemezseniz yalnızca önizleme)"
-        type: boolean
-        default: false
+      islem:
+        description: "Ne yapılsın?"
+        type: choice
+        default: Sıraya ekle
+        options:
+          - Sıraya ekle
+          - Hemen paylaş
+          - Yalnızca önizleme
+          - Sıradakini şimdi paylaş
 
 permissions:
   contents: write
 
-concurrency:
-  group: bulten
-
 jobs:
+  ekle:
+    if: github.event_name == 'workflow_dispatch' && inputs.islem == 'Sıraya ekle'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests tzdata
+      - name: Sıraya ekle
+        env:
+          LINKLER: ${{ inputs.linkler }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python bulten.py ekle
+
   bulten:
+    if: github.event_name == 'schedule' || inputs.islem != 'Sıraya ekle'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Sıradan paylaşan iki iş aynı anda çalışmaz; elle başlatılanlar birbirini iptal etmez.
+    concurrency:
+      group: ${{ (github.event_name == 'schedule' || inputs.islem == 'Sıradakini şimdi paylaş') && 'sira' || github.run_id }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      SIRADAN: ${{ (github.event_name == 'schedule' || inputs.islem == 'Sıradakini şimdi paylaş') && 'evet' || 'hayir' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,7 +66,7 @@ jobs:
         run: python bulten.py hazirla
       - name: Görselleri kaydet
         id: kaydet
-        # Görseller ayrı dalda durur ve her seferinde üzerine yazılır.
+        if: steps.uret.outputs.klasor
         run: |
           git config user.name "tweet-bulteni"
           git config user.email "tweet-bulteni@users.noreply.github.com"
@@ -50,21 +77,21 @@ jobs:
           git push -f origin gorseller
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Önizlemeyi göster
+        if: steps.uret.outputs.klasor
         env:
           KLASOR: ${{ steps.uret.outputs.klasor }}
           GORSEL_SHA: ${{ steps.kaydet.outputs.sha }}
         run: python bulten.py ozet
       - name: Instagram'da paylaş
-        if: inputs.paylas
+        id: paylas
+        if: steps.uret.outputs.klasor && inputs.islem != 'Yalnızca önizleme'
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           KLASOR: ${{ steps.uret.outputs.klasor }}
           GORSEL_SHA: ${{ steps.kaydet.outputs.sha }}
         run: python bulten.py paylas
-      - name: Instagram anahtarının süresini uzat
-        if: inputs.paylas
-        continue-on-error: true # 24 saatten yeni anahtar uzatılamaz; sorun değildir
+      - name: Sırayı güncelle
+        if: always() && steps.paylas.outputs.yayin
         env:
-          IG_TOKEN: ${{ secrets.IG_TOKEN }}
-          GH_TOKEN: ${{ secrets.ANAHTAR_YENILEME_PAT }}
-        run: python bulten.py yenile
+          KLASOR: ${{ steps.uret.outputs.klasor }}
+        run: python bulten.py tamamla
