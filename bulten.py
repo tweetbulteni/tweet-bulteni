@@ -6,9 +6,11 @@ Komutlar (iş akışı bunları kendisi çalıştırır):
   python bulten.py ekle      LINKLER değişkenindeki tweetleri paylaşım sırasına ekler
   python bulten.py hazirla   LINKLER değişkenindeki tweetlerin görsellerini üretir
                              (SIRADAN=evet ise sıradaki tek tweeti alır)
+  python bulten.py kontrol   Paylaşım zamanı geldi mi diye bakar (zamanlayıcı kullanır)
   python bulten.py ozet      GitHub çalışma sayfasına önizleme yazar
   python bulten.py paylas    Hazırlanan görselleri Instagram'da yayınlar
   python bulten.py tamamla   Paylaşılanları sıradan çıkarıp geçmişe yazar
+  python bulten.py ertele    Hata olduysa sonraki denemeyi bir süre erteler
 """
 import base64
 import hashlib
@@ -18,7 +20,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -30,6 +32,8 @@ AYAR = json.loads((KOK / "ayarlar.json").read_text(encoding="utf-8"))
 SAAT = ZoneInfo("Europe/Istanbul")
 GOMME = "https://platform.twitter.com/embed/Tweet.html"
 IG_API = "https://graph.facebook.com"
+SAATLER = range(10, 23, 2)  # Paylaşım saatleri: 10, 12, ... 22 (Türkiye saati)
+ARA = timedelta(minutes=90)  # İki paylaşım arasında geçecek en az süre
 EN_FAZLA = 10  # Instagram API'sinin kaydırmalı gönderi sınırı
 
 
@@ -126,6 +130,31 @@ def ekle():
     ozete_yaz(f"## {mesaj}\n")
 
 
+def zamani_geldi(veri, simdi):
+    """Son paylaşım saatinden beri paylaşım yapılmadıysa True. GitHub geç uyansa da kaçan saat telafi edilir."""
+    gecen = [h for h in SAATLER if h <= simdi.hour]
+    if not veri["sira"] or not gecen:
+        return False
+    dilim = simdi.replace(hour=gecen[-1], minute=0, second=0, microsecond=0)
+    son = datetime.fromisoformat(veri["son"]) if veri.get("son") else None
+    hata = datetime.fromisoformat(veri["son_hata"]) if veri.get("son_hata") else None
+    if son and (son >= dilim or simdi - son < ARA):
+        return False
+    return not (hata and simdi - hata < ARA)
+
+
+def kontrol():
+    veri, _ = sira_oku()
+    devam = zamani_geldi(veri, datetime.now(SAAT))
+    cikti_ver("devam", "evet" if devam else "hayir")
+    print("Paylaşım zamanı geldi." if devam else "Şimdi paylaşılacak bir şey yok; sonraki uyanışta yeniden bakılacak.")
+
+
+def ertele():
+    an = datetime.now(SAAT).isoformat(timespec="seconds")
+    sira_degistir(lambda veri: veri.update(son_hata=an), "Paylaşım hatası kaydedildi")
+
+
 def tamamla():
     tweetler = json.loads((CIKTI / gizli("KLASOR") / "tweetler.json").read_text(encoding="utf-8"))
     biten = [t["id"] for t in tweetler]
@@ -133,6 +162,7 @@ def tamamla():
     def islem(veri):
         veri["sira"] = [i for i in veri["sira"] if i not in biten]
         veri["paylasilan"] += [i for i in biten if i not in veri["paylasilan"]]
+        veri["son"] = datetime.now(SAAT).isoformat(timespec="seconds")
 
     veri = sira_degistir(islem, "Paylaşılan tweet sıradan çıkarıldı")
     mesaj = f"Sırada {len(veri['sira'])} tweet kaldı."
@@ -376,7 +406,7 @@ def paylas():
 
 
 if __name__ == "__main__":
-    komutlar = {f.__name__: f for f in (ekle, hazirla, ozet, paylas, tamamla)}
+    komutlar = {f.__name__: f for f in (ekle, kontrol, hazirla, ozet, paylas, tamamla, ertele)}
     if len(sys.argv) != 2 or sys.argv[1] not in komutlar:
         sys.exit(__doc__)
     try:
