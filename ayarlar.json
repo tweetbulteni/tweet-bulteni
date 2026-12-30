@@ -1,8 +1,12 @@
 {
   "tema": "light",
   "yanitlanan_tweeti_goster": false,
+  "sade_gorunum": true,
+  "takip_cagrisi": "Devamı için takip et",
+  "hesap": "tweetbulteni",
   "imza": "Tweet Bülteni",
-  "aciklama_basligi": "Günün en çok beğenilen tweetleri",
+  "aciklama_yaz": false,
   "etiketler": ["#tweetbülteni", "#tweet", "#gündem"],
+  "instagram_hesabi": "",
   "instagram_api_surumu": "v26.0"
 }
